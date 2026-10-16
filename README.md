@@ -64,6 +64,6 @@ scripts/
 
 ## Limits
 
-Claude sees stills, transcripts and measurements, not motion or sound. Rendering decodes every
-the chosen angle of each multicam card (Studio's own Export decodes them all, so it is slower). A cut-out
-follows the angle chosen at the last hot-load.
+Claude sees stills, transcripts and measurements, not motion or sound. `render.py` decodes only
+the chosen angle of each multicam card; Studio's own Export decodes them all, so it is slower.
+A cut-out follows the angle chosen at the last hot-load.
