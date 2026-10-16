@@ -72,6 +72,18 @@ def clip_label(clip_id):
     return clip_id.split("_", 1)[-1]
 
 
+def angle_name(group, x, long=True):
+    """'Camera 2 · B-cam', or for a crop-in angle 'Camera 1 close-up · A-cam'. Cameras are
+    numbered per take in file order, so the same camera keeps its number across sections."""
+    base = x["src"].split("/", 1)[1].rsplit(".", 1)[0]
+    n = sorted(GROUPS[group]["angles"]).index(base) + 1 if base in GROUPS[group]["angles"] else "?"
+    vname = x.get("vlabel") or ("close-up" if str(x["id"]).lower().startswith("close") else x["id"])
+    kind = f" {vname}" if "zoom" in x else ""
+    if not long:
+        return f"Camera {n}{kind} ({clip_label(base)})"
+    return f"Camera {n}{kind} · {clip_label(base)}"
+
+
 def offset(group, clip):
     return next(m["offset"] for m in GROUPS[group]["members"] if m["clip"] == clip)
 
@@ -300,7 +312,8 @@ for s in E["sections"]:
     for v in s.get("virtual", []):
         base = next((x for x in angles if x["id"] == v["of"]), None)
         if base:
-            angles.append({**base, "id": v["id"], "zoom": v.get("zoom", 1.5), "x": v.get("x", 0), "y": v.get("y", -6)})
+            angles.append({**base, "id": v["id"], "zoom": v.get("zoom", 1.5), "x": v.get("x", 0), "y": v.get("y", -6),
+                           "vlabel": v.get("label")})
     if not angles:
         sys.exit(f"section {s['id']}: no angle covers {a:.2f}-{b:.2f} in {g}")
     pick = s.get("angle") or angles[0]["id"]
@@ -309,7 +322,7 @@ for s in E["sections"]:
         pick = angles[0]["id"]
     s["angle"] = pick
     cid = f"cut-{slug(s['id'])}"
-    opts = [{"value": x["id"], "label": x["id"].split("_", 1)[-1]} for x in angles]
+    opts = [{"value": x["id"], "label": angle_name(g, x)} for x in angles]
     variables = [{"id": "angle", "type": "enum", "label": "Angle", "default": pick, "options": opts},
                  {"id": "blur", "type": "boolean", "label": "Blur background", "default": bool(s.get("blur"))}]
     vids, rules = [], []
@@ -317,7 +330,7 @@ for s in E["sections"]:
         base = next(v for v in angles if v["src"] == x["src"] and v["start"] == x["start"] and "zoom" not in v) if "zoom" in x else x
         vid = f"{cid}-{slug(base['id'])}"
         if x is base:                       # one <video> per real angle; virtual angles reuse it, zoomed
-            vids.append(f'          <video id="{vid}" class="clip" data-label="{lab(clip_label(x["id"]))}" src="{x["src"]}" muted playsinline data-start="0" '
+            vids.append(f'          <video id="{vid}" class="clip" data-label="{lab(angle_name(g, x))}" src="{x["src"]}" muted playsinline data-start="0" '
                         f'data-duration="{dur}" data-media-start="{x["start"]}" data-track-index="0" data-volume="0"></video>')
         tf = f" transform: translate({x['x']}%, {x['y']}%) scale({x['zoom']}); transform-origin: 50% 30%;" if "zoom" in x else ""
         # two ids in the selector so it outranks the hide-all rule
@@ -357,8 +370,7 @@ for s in E["sections"]:
 """)
     said = " ".join(w["w"] for w in SCRIPT if w["group"] == g and a - 0.02 <= w["s"] and w["e"] <= b + 0.05).split()
     quote = " ".join(said[:6]) + ("…" if len(said) > 6 else "")
-    pick_label = next((f"{x['id']} ({clip_label(x['src'].split('/', 1)[1].rsplit('.', 1)[0])})" if "zoom" in x
-                       else clip_label(x["id"]) for x in angles if x["id"] == pick))
+    pick_label = next(angle_name(g, x, long=False) for x in angles if x["id"] == pick)
     s_label = s.get("label") or f"{len(SECS) + 1}. \"{quote}\" · {pick_label}"
     LABELS[f"el-{cid}"] = s_label
     hosts["cut"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab(s_label)}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '

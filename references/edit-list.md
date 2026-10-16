@@ -15,7 +15,7 @@ file is plain JSON (no comments).
  "sections": [                                  // the cut, in order; one multicam card each
   {"id": "s01", "group": "g1", "from": 1.21, "to": 3.42,
    "angle": "c03_A-cam",                        // which angle shows (a clip id, or a virtual angle id)
-   "virtual": [{"id": "close", "of": "c03_A-cam", "zoom": 1.5, "y": 0}],   // optional crop-in angles
+   "virtual": [{"id": "close", "of": "c03_A-cam", "zoom": 1.5, "y": 0, "label": "close-up"}],   // optional crop-in angles
    "blur": true,                                // portrait-mode background (pair with cutout)
    "cutout": true,                              // speaker cut out on its own card, for behind-graphics
    "zooms": [{"at": 0.9, "scale": 1.12, "dur": 0.12}],   // section-local seconds
@@ -54,6 +54,10 @@ file is plain JSON (no comments).
 | `steps` | step1, step2, step3, badge, accent | BADGE (50%), OUT (0.45 s before end) |
 | `videocard` | accent | PULSE (50%), OUT (0.4 s before end) |
 | section `cut-*` | angle (every synced angle + virtual ones), blur | zooms from edit.json |
+
+Cameras are numbered per take in file order and named everywhere as `Camera 2 · B-cam` (a crop-in
+angle: `Camera 1 close-up · A-cam`): in the section names, the angle rows inside each section and
+the Angle dropdown. Name a virtual angle with `"label"`; give any card its own name with `"label"`.
 | `captions` | size, color, accent, top | from the words |
 
 `layer`: `behind` = between the background and the cut-out (needs `cutout` on that section to
