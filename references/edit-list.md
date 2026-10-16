@@ -18,12 +18,14 @@ file is plain JSON (no comments).
    "virtual": [{"id": "close", "of": "c03_A-cam", "zoom": 1.5, "y": 0, "label": "close-up"}],   // optional crop-in angles
    "blur": true,                                // portrait-mode background (pair with cutout)
    "cutout": true,                              // speaker cut out on its own card, for behind-graphics
-   "zooms": [{"at": 0.9, "scale": 1.12, "dur": 0.12}],   // section-local seconds
+   "zooms": [{"at": 0.9, "scale": 1.12, "dur": 0.12}, {"at": 2.1, "scale": 1.0, "dur": 0.25}],
+                                                // section-local seconds; analyze.py --zooms proposes them
    "snap": true,                                // move edges onto the real speech (default)
    "note": "intro"}
  ],
 
- "voice": {"denoise": false, "lufs": -14, "fx": true},  // fx = Studio effects rack on the voice
+ "voice": {"denoise": "auto", "lufs": -14, "fx": true},  // "auto" = decided by analyze.py --voice;
+                                                          // or true + "strength": 12|18|24, or false
 
  "captions": {"on": true, "max_words": 3, "max_chars": 16, "gap": 0.3,
               "fix": {"Simranji": "Simranjeet"},          // misheard words -> confirmed spelling

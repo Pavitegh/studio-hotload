@@ -31,6 +31,11 @@ the project's app-owned folders (`.hyperframes`, `.thumbnails`, `.claude`, `rend
 Inside Studio (Studio's Claude loads this skill too) do not start servers or render: Studio does
 both; use `check.py` and leave the render to Studio's Export button or to step 6 run from outside.
 
+**The editing judgement is Claude's job, not the user's.** Three things are decided by Claude on
+every video, from evidence, without being asked, and each decision is shown with a one-line
+reason: a clean voice (step 3a), the camera for every section (step 3b), and where to zoom in and
+out (step 4a). The user approves or overrides; they should never have to request these.
+
 **Keep the computer cool.** Heavy work (transcription, cut-outs, renders) runs at low priority,
 one job at a time, in the background when long. Say how long each heavy step will take.
 
@@ -98,7 +103,37 @@ Write `<footage>/_hotload/edit.json` per `references/edit-list.md`:
 - **Cut-out + blur** on sections that will have graphics behind the head.
 - Leave graphics for after the first hot-load (they anchor to output words).
 
-Show the user a short table (section, time, line, angle, why) and **wait for approval**.
+#### 3a. Voice: measure, then clean (Claude's call)
+
+```bash
+$PY $S/analyze.py "<footage>/_hotload/edit.json" --voice
+```
+
+It measures each take's voice source: room tone (noise floor), speech level, the gap between them
+(SNR) and mains hum. Leave `"voice": {"denoise": "auto"}` (the default) and the hot-load applies
+the recommendation: no denoise in a quiet room (floor below -60 dBFS, SNR over 35 dB, no hum);
+otherwise DeepFilterNet at 12 dB (light, SNR 30+), 18 dB (normal) or 24 dB (noisy, SNR under 20).
+Override only with a reason (e.g. music in the room you want kept). Claude cannot hear the
+result: tell the user what was done and why, and ask them to listen once for a processed sound.
+
+#### 3b. Angles: look, then choose (Claude's call)
+
+```bash
+$PY $S/analyze.py "<footage>/_hotload/edit.json" --angles
+```
+
+For every section it saves `analysis/angles/<section>.jpg` (one row per camera: start, middle,
+end) and prints sharpness, brightness, clipped highlights and motion per camera. **Look at every
+sheet** and choose per section, using in order:
+1. The face: eyes visible and in focus, not blocked by a hand or mic, not cut by the frame edge.
+2. Technical: sharpest, no blown highlights or crushed blacks (the numbers back up the eye).
+3. Story: wide for set-up and context, close-up for the key line, a number, a punchline or
+   emotion; change camera on a new thought, never inside a sentence; avoid the same camera for
+   more than ~8 s when another is good; a hand gesture that matters needs the angle showing it.
+4. One camera only: use a virtual close-up (`virtual`) for the key lines.
+Write `"angle"` per section and keep the one-line reason in `"note"`.
+
+Show the user a short table (section, time, line, camera, why, voice decision) and **wait for approval**.
 
 ### 4. Hot-load
 
@@ -107,6 +142,21 @@ $PY $S/hotload.py "<footage>/_hotload/edit.json"
 ```
 
 Creates the Studio project if needed and writes the section, cut-out, voice and caption cards.
+
+#### 4a. Zooms: find the moments (Claude's call)
+
+```bash
+$PY $S/analyze.py "<footage>/_hotload/edit.json" --zooms
+```
+
+It finds stressed content words, key words, acronyms and numbers, and punchlines before a pause,
+ignoring fillers and the first 0.4 s / last 0.5 s of a section (a cut is already a change), and
+proposes per section: snap in (x1.10-1.15, 0.12 s) on the moment, ease back out (0.25 s) on the
+next thought, at least 2.5 s between zooms, about one per 3 s at most; a slow push (x1.06) through
+a long calm line with nothing to punch. Treat it as a draft: keep the zooms that land on meaning,
+drop ones that fight a graphic or a camera change, add one where the script has an obvious beat
+it missed. Copy the result into each section's `"zooms"` and hot-load again.
+
 Then read `<footage>/_hotload/timeline.md` (output words `wN:word@time`), add the graphics to
 edit.json anchored to words (`"at": "w19"`, `"until": "w23"`, `"times": {"POP": "w22"}`) and
 captions `skip` where a name card shows, and hot-load again. Check before telling the user:

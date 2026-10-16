@@ -55,7 +55,7 @@ proj = Path(E["project"]).expanduser()
 PROJ = proj if proj.is_absolute() else STUDIO_HOME / E["project"]
 STATE_F = WORK / "hotload-state.json"
 STATE = load(STATE_F) if STATE_F.exists() else {"files": {}, "cache": {}}
-written, kept, skipped = [], [], []
+written, kept, skipped, undone = [], [], [], []
 
 
 def r3(x):
@@ -137,8 +137,13 @@ def sync_back():
     text, notes = idx.read_text(), []
     labels = STATE.get("labels", {})
 
+    ours = STATE.get("label_history", {})
+
     def renamed(host_id, item, a):
-        if a and a.get("label") and labels.get(host_id) and a["label"] != labels[host_id]:
+        """A name counts as the user's only if hotload never wrote it (an undo in Studio brings
+        back hotload's own older names; those are not renames)."""
+        if a and a.get("label") and labels.get(host_id) and a["label"] != labels[host_id] \
+                and a["label"] not in ours.get(host_id, []):
             notes.append(f"{item['id']} renamed: {a['label']}")
             item["label"] = a["label"]
 
@@ -246,7 +251,7 @@ def write(rel, text, card=True):
         STATE["files"][rel] = fingerprint(old)
     last = STATE["files"].get(rel)
     if card and old and last and fingerprint(old) != last and not args.force:
-        skipped.append(rel)
+        (undone if fingerprint(old) in STATE.get("history", {}).get(rel, []) else skipped).append(rel)
         return
     text = keep_studio_ids(old, text)
     if fingerprint(old) == fingerprint(text) and old:
@@ -256,6 +261,9 @@ def write(rel, text, card=True):
     else:
         kept.append(rel)
     STATE["files"][rel] = fingerprint(path.read_text())
+    hist = STATE.setdefault("history", {}).setdefault(rel, [])
+    if STATE["files"][rel] not in hist:
+        hist[:] = (hist + [STATE["files"][rel]])[-30:]
 
 
 ENV = {}
@@ -371,7 +379,8 @@ for s in E["sections"]:
     said = " ".join(w["w"] for w in SCRIPT if w["group"] == g and a - 0.02 <= w["s"] and w["e"] <= b + 0.05).split()
     quote = " ".join(said[:6]) + ("…" if len(said) > 6 else "")
     pick_label = next(angle_name(g, x, long=False) for x in angles if x["id"] == pick)
-    s_label = s.get("label") or f"{len(SECS) + 1}. \"{quote}\" · {pick_label}"
+    line_label = f"{len(SECS) + 1}. \"{quote}\""
+    s_label = s.get("label") or f"{pick_label} · {line_label}"          # camera first
     LABELS[f"el-{cid}"] = s_label
     hosts["cut"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab(s_label)}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                         f'data-start="{r3(timeline)}" data-duration="{dur}" data-track-index="0" data-track-kind="video" '
@@ -381,7 +390,7 @@ for s in E["sections"]:
         if w["group"] == g and a - 0.02 <= w["s"] and w["e"] <= b + 0.05:
             words_out.append({"i": len(words_out), "w": w["w"], "s": r3(timeline + w["s"] - a),
                               "e": r3(timeline + min(w["e"], b) - a), "section": s["id"]})
-    SECS.append({**s, "a": a, "b": b, "dur": dur, "out": r3(timeline), "angles": angles, "cid": cid, "label": s_label})
+    SECS.append({**s, "a": a, "b": b, "dur": dur, "out": r3(timeline), "angles": angles, "cid": cid, "label": s_label, "line_label": line_label})
     timeline += dur
 TOTAL = r3(timeline)
 save(WORK / "timeline.json", {"duration": TOTAL, "words": words_out})
@@ -450,14 +459,26 @@ for s in SECS:
   </body>
 </html>
 """)
-    hosts["cutout"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab("Cut-out · " + s["label"].split(" · ")[0])}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
+    hosts["cutout"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab("Cut-out · " + s["line_label"])}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                            f'data-start="{s["out"]}" data-duration="{s["dur"]}" data-track-index="2" data-track-kind="video" '
                            f'data-width="{W}" data-height="{H}" style="position:absolute;inset:0;z-index:2"></div>')
 
 
 # ---------------------------------------------------------------- 3. voice
-V = {"denoise": False, "lufs": -14, "fx": True, **E.get("voice", {})}
-vkey = json.dumps([[s["group"], GROUPS[s["group"]]["voice"], s["a"], s["b"]] for s in SECS] + [V["denoise"], V["lufs"]])
+V = {"denoise": "auto", "lufs": -14, "fx": True, **E.get("voice", {})}
+if V["denoise"] == "auto":                    # decided by analyze.py --voice (measured noise floor / hum)
+    vr = WORK / "analysis" / "voice.json"
+    if vr.exists():
+        rep = load(vr)
+        used = [rep[g] for g in dict.fromkeys(s["group"] for s in SECS) if g in rep]
+        V["denoise"] = any(r["denoise"] for r in used)
+        V.setdefault("strength", max([r["strength"] for r in used if r["denoise"]] or [0]))
+        print(f"  voice: {'denoise ' + str(V['strength']) + ' dB' if V['denoise'] else 'no denoise'} "
+              f"(measured: {'; '.join(r['why'] for r in used)})")
+    else:
+        print("  voice: denoise 'auto' but no analysis yet; run analyze.py --voice. Not denoising.")
+        V["denoise"] = False
+vkey = json.dumps([[s["group"], GROUPS[s["group"]]["voice"], s["a"], s["b"]] for s in SECS] + [V["denoise"], V.get("strength"), V["lufs"]])
 voice_wav = WORK / "voice" / "voice.wav"
 if STATE["cache"].get("voice") != vkey or not voice_wav.exists():
     voice_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -473,7 +494,8 @@ if STATE["cache"].get("voice") != vkey or not voice_wav.exists():
     f.append("".join(f"[a{n}]" for n in range(len(SECS))) + f"concat=n={len(SECS)}:v=0:a=1[v]")
     raw = voice_wav.parent / "voice-cut.wav"
     run(["ffmpeg", "-y", "-v", "error"] + parts + ["-filter_complex", ";".join(f), "-map", "[v]", "-c:a", "pcm_s16le", raw])
-    run([PY, THE / "voice.py", raw, voice_wav, "--lufs", V["lufs"]] + (["--denoise"] if V["denoise"] else []),
+    run([PY, THE / "voice.py", raw, voice_wav, "--lufs", V["lufs"]]
+        + (["--denoise", "--strength", V.get("strength") or 18] if V["denoise"] else []),
         capture_output=True)
     STATE["cache"]["voice"] = vkey
 vsrc = place(voice_wav, "voice.wav")
@@ -713,7 +735,49 @@ overwritten.
 Voice: best mic per take, cut on the same edges as the picture, levelled to {V['lufs']} LUFS
 {'(denoised) ' if V['denoise'] else ''}with an editable effects rack (Remove Rumble, Reduce Mud, Add Clarity, Peak Ceiling).
 """, card=False)
+# ---------------------------------------------------------------- 8. routing for Studio's own Claude
+# Studio's Claude reads the project's CLAUDE.md. A marked block tells it to make edits through this
+# skill, so "remove background noise" or "use camera 2 here" takes the same tested path as here.
+CMD = f'"{PY}" "{SKILL / "scripts"}'
+route = f"""<!-- studio-hotload:start (rewritten by every hot-load; edit outside these markers) -->
+## This project is hot-loaded by the studio-hotload skill
+
+It was built from footage by the `studio-hotload` skill. Its source of truth is the edit list
+`{EDIT}`. Make structural and sound changes there and re-run the hot-load; it keeps every change
+made in Studio (angles, card timing and settings, names) and never overwrites a hand-edited card.
+
+    {CMD}/hotload.py" "{EDIT}"
+
+How to handle common requests in this project:
+- **Remove background noise / clean the voice / hiss / hum**: set `"voice": {{"denoise": true,
+  "strength": 18}}` in the edit list (24 for a noisy room, 12 for light), re-run the hot-load.
+  It rebuilds the Voice track with DeepFilterNet, in sync, at -14 LUFS. Do not try EQ or a gate
+  for this; they cannot remove noise under speech.
+- **Switch camera for a section**: change that section card's Angle setting, or set the section's
+  `"angle"` in the edit list. Re-run the hot-load if the section has a cut-out (it is rebuilt for
+  the new camera).
+- **Zoom in / out somewhere**: add `{{"at": <seconds into the section>, "scale": 1.12}}` and a
+  later `{{"scale": 1.0}}` to that section's `"zooms"`, or run
+  `{CMD}/analyze.py" "{EDIT}" --zooms` for a proposal; re-run the hot-load.
+- **Use another take, cut or reorder lines**: edit `"sections"` (times from
+  `{WORK}/script.md`), re-run the hot-load.
+- **Graphics**: edit `"graphics"` (anchors from `{WORK}/timeline.md`) or change a card's
+  settings in Studio's Variables panel.
+Do not render or start servers from here; Studio does both.
+<!-- studio-hotload:end -->
+"""
+cm = PROJ / "CLAUDE.md"
+cur = cm.read_text() if cm.exists() else ""
+if "<!-- studio-hotload:start" in cur:
+    cur = re.sub(r"<!-- studio-hotload:start.*?<!-- studio-hotload:end -->\n?", "", cur, flags=re.S)
+if write_if_changed(cm, cur.rstrip() + ("\n\n" if cur.strip() else "") + route):
+    written.append("CLAUDE.md")
+
 STATE["labels"] = LABELS
+for k, v in LABELS.items():
+    hist = STATE.setdefault("label_history", {}).setdefault(k, [])
+    if v not in hist:
+        hist[:] = (hist + [v])[-30:]
 STATE["fp"] = 2
 save(STATE_F, STATE)
 save(EDIT, E)
@@ -722,4 +786,7 @@ print(f"  wrote {len(written)}: {', '.join(written) or '-'}")
 print(f"  unchanged {len(kept)}")
 if skipped:
     print(f"  NOT overwritten (edited by hand since last hot-load; --force to replace): {', '.join(skipped)}")
+if undone:
+    print(f"  NOT overwritten (undone in Studio back to an earlier hot-load; ask the user, then --force "
+          f"to re-apply): {', '.join(undone)}")
 print(f"  timeline words for anchoring cards: {WORK}/timeline.md")
