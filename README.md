@@ -46,6 +46,9 @@ git clone https://github.com/Pavitegh/studio-hotload ~/.claude/skills/studio-hot
 Put everything you shot in one folder (takes, angles, mic files, b-roll, `music/`, `sfx/`),
 open Claude Code and say "edit this footage into Studio", or run `/studio-hotload`.
 
+A project the skill creates appears in Studio after a one-time **Import projects** (Studio
+sidebar). Or make a **New project** in Studio first and tell Claude its name; it loads into that.
+
 ## Layout
 
 ```

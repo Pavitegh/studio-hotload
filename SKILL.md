@@ -111,6 +111,15 @@ $PY $S/check.py "<project name>" --at 0.6,5.6,9.6 --out "<footage>/_hotload/snap
 front of behind-graphics, captions readable and spelled right, nothing over the face. Then tell
 the user to open the project in Studio (close and reopen it if it was already open).
 
+**Getting the project into Studio's list.** Studio lists only projects it created or imported
+(its own recents file), not every folder in `~/.hyperframes-studio`. Two ways, pick one:
+- Hot-load into a project Studio made: the user clicks **New project** in Studio, and edit.json
+  `"project"` is set to that project's name (e.g. "Untitled"). hotload.py overwrites its starter
+  page. Ask before using an existing project that already has work in it.
+- Or let hotload.py create the folder, then the user imports it once: Studio sidebar →
+  **Import projects** → pick it. After that it stays listed and later hot-loads show up live.
+Never edit Studio's own recents file.
+
 ### 5. The user refines in Studio
 
 They can switch a section's camera (select the section card, change **Angle** in the Variables
