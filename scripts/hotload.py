@@ -330,6 +330,34 @@ for s in E["sections"]:
         pick = angles[0]["id"]
     s["angle"] = pick
     cid = f"cut-{slug(s['id'])}"
+    # background: original | blur | dim | color | image | video. Anything but "original" needs the
+    # speaker cut out (the cut-out card sits above graphics-behind, which sit above this card).
+    bg = s.get("background") or {}
+    mode = bg.get("mode", "original")
+    if mode == "blur":
+        s["blur"] = True
+    if mode not in ("original", "blur") or (mode == "blur" and bg.get("cutout", True)):
+        s["cutout"] = True
+    bg_el, bg_css = "", ""
+    if mode == "dim":
+        bg_el = f'<div id="{cid}-bg" data-label="Background: dimmed"></div>'
+        bg_css = f"background: rgba(0,0,0,{bg.get('amount', 0.55)});"
+    elif mode == "color":
+        bg_el = f'<div id="{cid}-bg" data-label="{lab("Background: " + bg.get("color", "#0B0C0F"))}"></div>'
+        bg_css = f"background: {bg.get('color', '#0B0C0F')};"
+    elif mode in ("image", "video"):
+        src_path = Path(bg["src"]).expanduser()
+        src_path = src_path if src_path.is_absolute() else Path(M["footage"]) / src_path
+        if not src_path.exists():
+            sys.exit(f"section {s['id']}: background file not found: {src_path}")
+        rel = place(src_path, f"bg-{slug(src_path.stem)}{src_path.suffix.lower()}")
+        name = lab("Background: " + src_path.stem)
+        if mode == "image":
+            bg_el = f'<img id="{cid}-bg" data-label="{name}" src="{rel}" alt="" />'
+        else:
+            bg_el = (f'<video id="{cid}-bg" class="clip" data-label="{name}" src="{rel}" muted playsinline data-start="0" '
+                     f'data-duration="{dur}" data-media-start="{bg.get("from", 0)}" data-track-index="1" data-volume="0"></video>')
+        bg_css = "object-fit: cover;" + (f" filter: blur({bg['blur']}px);" if bg.get("blur") else "")
     opts = [{"value": x["id"], "label": angle_name(g, x)} for x in angles]
     variables = [{"id": "angle", "type": "enum", "label": "Angle", "default": pick, "options": opts},
                  {"id": "blur", "type": "boolean", "label": "Blur background", "default": bool(s.get("blur"))}]
@@ -357,10 +385,12 @@ for s in E["sections"]:
         #{cid}-cam video {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }}
 {chr(10).join(rules)}
         @container style(--blur: true) {{ #{cid}-cam video {{ filter: blur(16px); }} }}
+        #{cid}-cam #{cid}-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; opacity: 1; {bg_css} }}
       </style>
       <div id="{cid}-root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
         <div id="{cid}-cam">
 {chr(10).join(vids)}
+          {bg_el}
         </div>
       </div>
       <script>
@@ -415,7 +445,9 @@ for s in SECS:
         continue
     x = next(v for v in s["angles"] if v["id"] == s["angle"])
     base = x["src"].split("/", 1)[1].rsplit(".", 1)[0]          # the real clip behind a virtual angle
-    key = f"{base}:{x['start']}:{s['dur']}"
+    replaced = (s.get("background") or {}).get("mode") in ("color", "image", "video")
+    choke = int((s.get("background") or {}).get("choke", 1 if replaced else 0))
+    key = f"{base}:{x['start']}:{s['dur']}:choke{choke}:dc{int(replaced)}"
     out = WORK / "cutouts" / slug(f"{s['id']}-{base}")
     if STATE["cache"].get(f"cutout-{s['id']}") != key or not (out / "cutout.webm").exists():
         out.mkdir(parents=True, exist_ok=True)
@@ -423,7 +455,10 @@ for s in SECS:
         run(COOL + ["ffmpeg", "-y", "-v", "error", "-ss", x["start"], "-i", CLIPS[base]["src"], "-t", s["dur"], "-an",
                     "-c:v", "h264_videotoolbox", "-q:v", "75", "-pix_fmt", "yuv420p", span])
         print(f"  cut-out {s['id']} ({s['dur']:.1f}s) ...", flush=True)
-        run([PY, THE / "matte.py", span, "--out", out, "--blur", "0"], capture_output=True)
+        if (out / "matte.mp4").exists():
+            (out / "matte.mp4").unlink()          # hybrid mattes are cached separately; only re-merge
+        run([PY, THE / "matte.py", span, "--out", out, "--blur", "0", "--choke", choke]
+            + (["--decontaminate"] if replaced else []), capture_output=True)
         STATE["cache"][f"cutout-{s['id']}"] = key
     src = place(out / "cutout.webm", f"cutout-{slug(s['id'])}.webm")
     cid = f"cutout-{slug(s['id'])}"

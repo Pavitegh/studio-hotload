@@ -100,7 +100,9 @@ Write `<footage>/_hotload/edit.json` per `references/edit-list.md`:
 - **Angles:** propose one per section with a reason (wide for set-up lines, close-up for the
   key line or punchline, switch on a new thought; avoid switching inside a sentence). Offer a
   virtual close-up (`virtual`) when there is only one camera.
-- **Cut-out + blur** on sections that will have graphics behind the head.
+- **Background** per section (`"background"`): original, blur, dim, a brand colour, an image or a
+  video behind the speaker; anything but original cuts the speaker out. Dim or blur hides edge
+  flaws best; a replaced background shows hair edges, so check a close snapshot of the hairline.
 - Leave graphics for after the first hot-load (they anchor to output words).
 
 #### 3a. Voice: measure, then clean (Claude's call)

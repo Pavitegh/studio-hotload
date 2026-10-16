@@ -17,6 +17,12 @@ file is plain JSON (no comments).
    "angle": "c03_A-cam",                        // which angle shows (a clip id, or a virtual angle id)
    "virtual": [{"id": "close", "of": "c03_A-cam", "zoom": 1.5, "y": 0, "label": "close-up"}],   // optional crop-in angles
    "blur": true,                                // portrait-mode background (pair with cutout)
+   "background": {"mode": "image", "src": "backgrounds/studio.png"},
+                                                // original | blur | dim ("amount": 0.55) | color ("color": "#0E2A1F")
+                                                // | image ("src") | video ("src", "from", "blur": px);
+                                                // anything but original turns the cut-out on. Replaced
+                                                // backgrounds clean the old room's colour off the hair
+                                                // edges automatically ("choke": 0-3 to tune the edge)
    "cutout": true,                              // speaker cut out on its own card, for behind-graphics
    "zooms": [{"at": 0.9, "scale": 1.12, "dur": 0.12}, {"at": 2.1, "scale": 1.0, "dur": 0.25}],
                                                 // section-local seconds; analyze.py --zooms proposes them
