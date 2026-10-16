@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- card: bubble — a chat-comment bubble (call to action) that emerges from behind the head at
+     IN, bounces at POP, and shrinks back behind the head at OUT. -->
+<html data-composition-variables='[{"id":"tag","type":"string","label":"Tag","default":"COMMENT"},{"id":"word","type":"string","label":"Word","default":"AI"},{"id":"accent","type":"color","label":"Accent colour","default":"#3DFF8A"}]'>
+  <head><meta charset="UTF-8" /></head>
+  <body>
+    <template>
+      <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&display=block" rel="stylesheet" />
+      <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+      <style>
+        #__ID__-root { position: absolute; inset: 0; font-family: Montserrat, sans-serif; }
+        #__ID__-root .bubble { position: absolute; right: 70px; top: 268px; background: #fff; color: #111; border-radius: 48px;
+                  padding: 26px 40px 26px 26px; display: flex; align-items: center; gap: 24px;
+                  font-weight: 900; font-size: 76px; line-height: 1; box-shadow: 0 18px 50px rgba(0,0,0,.4); transform-origin: 80% 50%; }
+        #__ID__-root .av { width: 72px; height: 72px; border-radius: 50%; background: var(--accent, #3DFF8A); }
+        #__ID__-root .heart { font-size: 46px; color: #e0245e; margin-left: 10px; }
+        #__ID__-root .tag { position: absolute; top: -34px; left: 26px; background: var(--accent, #3DFF8A); color: #0b0c0f;
+                       font-weight: 900; font-size: 26px; padding: 8px 16px; border-radius: 12px; letter-spacing: 2px; }
+      </style>
+      <div id="__ID__-root" data-composition-id="__ID__" data-width="__W__" data-height="__H__">
+        <div class="bubble" id="__ID__-b"><span class="tag" data-var-text="tag" data-layout-allow-occlusion>COMMENT</span><span class="av"></span><span data-var-text="word" data-layout-allow-occlusion>AI</span><span class="heart" data-layout-allow-occlusion>&#9829;</span></div>
+      </div>
+      <script>
+        (function () {
+          var tl = gsap.timeline({ paused: true });
+          tl.fromTo("#__ID__-b", { x: -305, y: 380, scale: 0.6 }, { x: 0, y: 0, scale: 1, duration: 0.5, ease: "back.out(1.4)" }, __IN__);
+          tl.to("#__ID__-b", { y: -22, duration: 0.1, yoyo: true, repeat: 1, ease: "power2.out" }, __POP__);
+          tl.to("#__ID__-b", { x: -305, y: 380, scale: 0.6, duration: 0.3, ease: "power2.in" }, __OUT__);
+          window.__timelines = window.__timelines || {};
+          window.__timelines["__ID__"] = tl;
+        })();
+      </script>
+    </template>
+  </body>
+</html>
