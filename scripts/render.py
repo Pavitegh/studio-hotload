@@ -10,6 +10,9 @@ black frames and edges, first frame, HDR output, audio/video length, loudness an
 Studio's own Export button renders the same project; use whichever is handier.
 """
 import argparse
+import html
+import json
+import re
 import os
 import shutil
 import subprocess
@@ -30,6 +33,32 @@ out = Path(args.out).expanduser().resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 env = {**os.environ, "HYPERFRAMES_SKIP_SKILLS": "1"}
 
+
+def keep_chosen_angle_only(mirror):
+    """In the render copy only: drop every angle a multicam card is not showing, so the render
+    decodes one camera per section instead of all of them. The Studio project keeps them all."""
+    index = (mirror / "index.html").read_text()
+    count = 0
+    for m in re.finditer(r'<div[^>]*\bid="el-(cut-[^"]+)"[^>]*>', index):
+        cid, tag = m.group(1), m.group(0)
+        vals = re.search(r"data-variable-values=(\"([^\"]*)\"|'([^']*)')", tag)
+        card = mirror / "compositions" / f"{cid}.html"
+        if not vals or not card.exists():
+            continue
+        angle = json.loads(html.unescape(vals.group(2) or vals.group(3))).get("angle")
+        text = card.read_text()
+        rule = re.search(r"@container style\(--angle: " + re.escape(str(angle)) + r"\) \{ #\S+ #(\S+) \{", text)
+        if not rule:
+            continue
+        keep = rule.group(1)
+        lines = text.splitlines(keepends=True)
+        out = [l for l in lines if "<video " not in l or f'id="{keep}"' in l]
+        if len(out) < len(lines):
+            card.write_text("".join(out))
+            count += 1
+    return count
+
+
 with tempfile.TemporaryDirectory() as tmp:
     mirror = Path(tmp) / proj.name
     mirror.mkdir()
@@ -44,6 +73,9 @@ with tempfile.TemporaryDirectory() as tmp:
             shutil.copytree(p, mirror / p.name)
         else:
             shutil.copy2(p, mirror / p.name)
+    trimmed = keep_chosen_angle_only(mirror)
+    if trimmed:
+        print(f"rendering only the chosen angle in {trimmed} multicam card(s)")
     cmd = COOL + hyperframes() + ["render", str(mirror), "-o", str(out), "-q", args.quality] + ([] if args.fast else ["-w", "2"])
     res = subprocess.run(cmd, capture_output=True, text=True, env=env)
     log = res.stdout + res.stderr

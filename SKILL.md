@@ -49,7 +49,7 @@ voice). The Studio project lives in `~/.hyperframes-studio/<project name>/`.
 | first hot-load with 2 cut-outs | ~55 s (cut-outs dominate: ~6x real time each) |
 | re-hot-load after a change | <1 s unless a cut-out or the voice must be rebuilt |
 | check with 6 snapshots | ~40 s |
-| final render, delivery quality, 2 workers | ~6 min for 17 s (every angle in a multicam card is decoded; draft quality is faster) |
+| final render, delivery quality, 2 workers | ~4.5 min for 17 s (render.py decodes only the chosen angle; draft quality is faster) |
 
 ## Workflow
 

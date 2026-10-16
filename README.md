@@ -65,5 +65,5 @@ scripts/
 ## Limits
 
 Claude sees stills, transcripts and measurements, not motion or sound. Rendering decodes every
-angle inside each multicam card, so final renders are slower than single-camera ones. A cut-out
+the chosen angle of each multicam card (Studio's own Export decodes them all, so it is slower). A cut-out
 follows the angle chosen at the last hot-load.
