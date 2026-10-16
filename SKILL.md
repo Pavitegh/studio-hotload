@@ -14,9 +14,17 @@ project, and Studio redraws as files change. Nothing is built elsewhere and conv
 **Two approvals.** The user approves the edit list (step 3) before anything is built, and the
 final render (step 6). Everything between is visible and changeable in Studio.
 
+**Every card has a name.** Each section, angle, cut-out, graphic, caption track and sound gets a
+`data-label` that Studio shows on its timeline (e.g. `2. "I'm here to teach you…" · B-cam`,
+`Title: EDIT WITH AI`, `Voice · lav-mic (cleaned, -14 LUFS)`). A name set in edit.json
+(`"label"`) or renamed in Studio is kept.
+
 **Studio wins.** Before regenerating, `hotload.py` reads back what the user changed in Studio
 (a section's Angle or Blur setting, a card dragged or retimed, a card's settings) into
-edit.json. A card file edited by hand is never overwritten without `--force`. Never write into
+edit.json. A card file edited by hand is never overwritten without `--force`. Edits are detected by what the
+HTML means, not its bytes: Studio re-serializes every file it opens and stamps `data-hf-id`
+on elements, and neither counts as an edit; those ids are carried over into rewritten files so
+Studio's history and comments stay attached. Never write into
 the project's app-owned folders (`.hyperframes`, `.thumbnails`, `.claude`, `renders`, caches).
 
 **One editor at a time.** Do not hot-load while Studio's Claude is mid-run on the same project.

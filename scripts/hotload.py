@@ -62,6 +62,16 @@ def r3(x):
     return round(float(x), 3)
 
 
+def lab(text):
+    """A clip name for Studio's timeline (data-label), safe inside an attribute."""
+    text = re.sub(r"\s+", " ", str(text)).strip()
+    return html.escape(text if len(text) <= 64 else text[:63] + "…", quote=True)
+
+
+def clip_label(clip_id):
+    return clip_id.split("_", 1)[-1]
+
+
 def offset(group, clip):
     return next(m["offset"] for m in GROUPS[group]["members"] if m["clip"] == clip)
 
@@ -85,7 +95,7 @@ def scaffold():
 
 
 def host_attrs(index_html, host_id):
-    m = re.search(r'<div[^>]*\bid="' + re.escape(host_id) + r'"[^>]*>', index_html)
+    m = re.search(r'<div[^>]*(?<![\w-])id="' + re.escape(host_id) + r'"[^>]*>', index_html)
     if not m:
         return None
     tag = m.group(0)
@@ -95,6 +105,9 @@ def host_attrs(index_html, host_id):
         g = get(a)
         if g[0]:
             out[a] = float(g[2] if g[2] is not None else g[3])
+    lb = get("data-label")
+    if lb[0]:
+        out["label"] = html.unescape(lb[2] if lb[2] is not None else lb[3])
     g = get("data-variable-values")
     if g[0]:
         try:
@@ -110,8 +123,16 @@ def sync_back():
     if args.no_sync or not idx.exists():
         return
     text, notes = idx.read_text(), []
+    labels = STATE.get("labels", {})
+
+    def renamed(host_id, item, a):
+        if a and a.get("label") and labels.get(host_id) and a["label"] != labels[host_id]:
+            notes.append(f"{item['id']} renamed: {a['label']}")
+            item["label"] = a["label"]
+
     for s in E["sections"]:
         a = host_attrs(text, f"el-cut-{s['id']}")
+        renamed(f"el-cut-{s['id']}", s, a)
         if a and a.get("vars"):
             for k in ("angle", "blur"):
                 if k in a["vars"] and a["vars"][k] != s.get(k, None if k == "angle" else False):
@@ -121,6 +142,7 @@ def sync_back():
         a = host_attrs(text, f"el-{slug(g['id'])}")
         if not a:
             continue
+        renamed(f"el-{slug(g['id'])}", g, a)
         last = STATE.get("hosts", {}).get(g["id"], {})
         for key, attr in (("at", "data-start"), ("dur", "data-duration")):
             if attr in a and last.get(attr) is not None and abs(a[attr] - last[attr]) > 0.005:
@@ -150,20 +172,78 @@ def place(src, name):
     return f"assets/{name}"
 
 
+HF_ID = re.compile(r' data-hf-id="[^"]*"')
+
+
+class _Canon(__import__("html.parser").parser.HTMLParser):
+    """Reduces HTML to what it means: tags, sorted attributes (minus Studio's data-hf-id),
+    text with whitespace collapsed. Studio re-serializes files it opens (quoting, <meta>
+    vs <meta />, empty attributes, doctype case); none of that should look like an edit."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out = []
+
+    def handle_starttag(self, tag, attrs):
+        self.out.append(("<", tag, tuple(sorted((k, v or "") for k, v in attrs if k != "data-hf-id"))))
+
+    handle_startendtag = handle_starttag
+
+    def handle_endtag(self, tag):
+        if tag not in ("meta", "link", "br", "img", "source", "input"):
+            self.out.append(("/", tag))
+
+    def handle_data(self, data):
+        t = re.sub(r"\s+", " ", data).strip()
+        if t:
+            self.out.append(("t", t))
+
+
+def fingerprint(text):
+    """Hash of what the HTML means (see _Canon), so Studio opening a project or stamping its
+    ids never looks like a hand edit, while a real change to the content does."""
+    c = _Canon()
+    c.feed(text)
+    return hashlib.sha1(repr(c.out).encode()).hexdigest()
+
+
+def keep_studio_ids(old, new):
+    """Carry Studio's data-hf-id stamps over to the same elements (matched by id) in the new
+    text, so Studio's history and comments stay attached to them."""
+    stamps = {}
+    for tag in re.findall(r"<[a-z][^>]*>", old):
+        i, h = re.search(r'(?<![\w-])id="([^"]+)"', tag), re.search(r'data-hf-id="([^"]+)"', tag)
+        if i and h:
+            stamps[i.group(1)] = h.group(1)
+
+    def stamp(m):
+        tag = m.group(0)
+        i = re.search(r'(?<![\w-])id="([^"]+)"', tag)
+        if not i or i.group(1) not in stamps or "data-hf-id=" in tag:
+            return tag
+        return re.sub(r"^<([a-z][\w-]*)", lambda t: f'<{t.group(1)} data-hf-id="{stamps[i.group(1)]}"', tag)
+    return re.sub(r"<[a-z][^>]*>", stamp, new) if stamps else new
+
+
 def write(rel, text, card=True):
     """write_if_changed, but never over a file someone edited since we last wrote it."""
     path = PROJ / rel
     if path.parts[len(PROJ.parts)] in APP_OWNED:
         sys.exit(f"refusing to write into app-owned {rel}")
+    old = path.read_text() if path.exists() else ""
+    if STATE.get("fp") != 2 and old:            # state from before meaning-based fingerprints
+        STATE["files"][rel] = fingerprint(old)
     last = STATE["files"].get(rel)
-    if card and path.exists() and last and hashlib.sha1(path.read_bytes()).hexdigest() != last and not args.force:
+    if card and old and last and fingerprint(old) != last and not args.force:
         skipped.append(rel)
         return
-    if write_if_changed(path, text):
+    text = keep_studio_ids(old, text)
+    if fingerprint(old) == fingerprint(text) and old:
+        kept.append(rel)
+    elif write_if_changed(path, text):
         written.append(rel)
     else:
         kept.append(rel)
-    STATE["files"][rel] = hashlib.sha1(path.read_bytes()).hexdigest()
+    STATE["files"][rel] = fingerprint(path.read_text())
 
 
 ENV = {}
@@ -204,6 +284,7 @@ sync_back()
 for d in ("assets", "compositions"):
     (PROJ / d).mkdir(exist_ok=True)
 
+LABELS = {}
 timeline, words_out, hosts = 0.0, [], {k: [] for k in ("cut", "behind", "cutout", "broll", "front", "captions", "audio")}
 SECS = []
 for s in E["sections"]:
@@ -236,7 +317,7 @@ for s in E["sections"]:
         base = next(v for v in angles if v["src"] == x["src"] and v["start"] == x["start"] and "zoom" not in v) if "zoom" in x else x
         vid = f"{cid}-{slug(base['id'])}"
         if x is base:                       # one <video> per real angle; virtual angles reuse it, zoomed
-            vids.append(f'          <video id="{vid}" class="clip" src="{x["src"]}" muted playsinline data-start="0" '
+            vids.append(f'          <video id="{vid}" class="clip" data-label="{lab(clip_label(x["id"]))}" src="{x["src"]}" muted playsinline data-start="0" '
                         f'data-duration="{dur}" data-media-start="{x["start"]}" data-track-index="0" data-volume="0"></video>')
         tf = f" transform: translate({x['x']}%, {x['y']}%) scale({x['zoom']}); transform-origin: 50% 30%;" if "zoom" in x else ""
         # two ids in the selector so it outranks the hide-all rule
@@ -274,7 +355,13 @@ for s in E["sections"]:
   </body>
 </html>
 """)
-    hosts["cut"].append(f'      <div id="el-{cid}" class="scene" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
+    said = " ".join(w["w"] for w in SCRIPT if w["group"] == g and a - 0.02 <= w["s"] and w["e"] <= b + 0.05).split()
+    quote = " ".join(said[:6]) + ("…" if len(said) > 6 else "")
+    pick_label = next((f"{x['id']} ({clip_label(x['src'].split('/', 1)[1].rsplit('.', 1)[0])})" if "zoom" in x
+                       else clip_label(x["id"]) for x in angles if x["id"] == pick))
+    s_label = s.get("label") or f"{len(SECS) + 1}. \"{quote}\" · {pick_label}"
+    LABELS[f"el-{cid}"] = s_label
+    hosts["cut"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab(s_label)}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                         f'data-start="{r3(timeline)}" data-duration="{dur}" data-track-index="0" data-track-kind="video" '
                         f'data-width="{W}" data-height="{H}" data-variable-values=\'{html.escape(json.dumps({"angle": pick, "blur": bool(s.get("blur"))}), quote=True)}\' '
                         f'style="position:absolute;inset:0;z-index:0"></div>')
@@ -282,7 +369,7 @@ for s in E["sections"]:
         if w["group"] == g and a - 0.02 <= w["s"] and w["e"] <= b + 0.05:
             words_out.append({"i": len(words_out), "w": w["w"], "s": r3(timeline + w["s"] - a),
                               "e": r3(timeline + min(w["e"], b) - a), "section": s["id"]})
-    SECS.append({**s, "a": a, "b": b, "dur": dur, "out": r3(timeline), "angles": angles, "cid": cid})
+    SECS.append({**s, "a": a, "b": b, "dur": dur, "out": r3(timeline), "angles": angles, "cid": cid, "label": s_label})
     timeline += dur
 TOTAL = r3(timeline)
 save(WORK / "timeline.json", {"duration": TOTAL, "words": words_out})
@@ -335,7 +422,7 @@ for s in SECS:
       </style>
       <div id="{cid}-root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
         <div id="{cid}-cam">
-          <video id="{cid}-v" class="clip" src="{src}" muted playsinline data-layout-allow-occlusion data-start="0" data-duration="{s['dur']}" data-media-start="0" data-track-index="0" data-volume="0"{tf}></video>
+          <video id="{cid}-v" class="clip" data-label="Speaker cut-out" src="{src}" muted playsinline data-layout-allow-occlusion data-start="0" data-duration="{s['dur']}" data-media-start="0" data-track-index="0" data-volume="0"{tf}></video>
         </div>
       </div>
       <script>
@@ -351,7 +438,7 @@ for s in SECS:
   </body>
 </html>
 """)
-    hosts["cutout"].append(f'      <div id="el-{cid}" class="scene" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
+    hosts["cutout"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab("Cut-out · " + s["label"].split(" · ")[0])}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                            f'data-start="{s["out"]}" data-duration="{s["dur"]}" data-track-index="2" data-track-kind="video" '
                            f'data-width="{W}" data-height="{H}" style="position:absolute;inset:0;z-index:2"></div>')
 
@@ -384,7 +471,9 @@ fx = {"version": 1, "nodes": [
     {"type": "peaking", "id": "n3", "label": "Add Clarity", "params": {"frequency": 3000, "gain": 2.5, "q": 1}},
     {"type": "limiter", "id": "n4", "label": "Peak Ceiling", "params": {"limit": -1.5, "attack": 5, "release": 50, "level_out": 0}}]}
 fx_attr = f' data-fx-chain="{html.escape(json.dumps(fx), quote=True)}"' if V["fx"] else ""
-hosts["audio"].append(f'      <audio id="voice" src="{vsrc}" data-start="0" data-duration="{TOTAL}" data-track-index="6" data-volume="1"{fx_attr}></audio>')
+vsources = ", ".join(dict.fromkeys(clip_label(GROUPS[s["group"]]["voice"]) for s in SECS))
+vlabel = f"Voice · {vsources} ({'denoised, ' if V['denoise'] else ''}cleaned, {V['lufs']} LUFS)"
+hosts["audio"].append(f'      <audio id="voice" data-label="{lab(vlabel)}" src="{vsrc}" data-start="0" data-duration="{TOTAL}" data-track-index="6" data-volume="1"{fx_attr}></audio>')
 
 # ---------------------------------------------------------------- 4. captions (one track)
 C = {"on": True, "max_words": 3, "max_chars": 16, "gap": 0.3, "fix": {}, "skip": [], "accent_words": None,
@@ -479,7 +568,7 @@ if C["on"] and words_out:
 """)
     if not (PROJ / "caption-overrides.json").exists():
         (PROJ / "caption-overrides.json").write_text("[]\n")
-    hosts["captions"].append(f'      <div id="el-captions" class="scene" data-composition-id="captions" data-composition-src="compositions/captions.html" '
+    hosts["captions"].append(f'      <div id="el-captions" class="scene" data-label="Captions ({len(data)})" data-composition-id="captions" data-composition-src="compositions/captions.html" '
                              f'data-start="0" data-duration="{TOTAL}" data-track-index="5" data-track-kind="captions" '
                              f'data-width="{W}" data-height="{H}" style="position:absolute;inset:0;z-index:5"></div>')
 
@@ -510,10 +599,18 @@ for g in E.get("graphics", []):
         text = text.replace(f"__{k}__", f"{max(0, min(dur, local)):.3f}")
     text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)
     write(f"compositions/{gid}.html", text)
+    m = re.search(r"data-composition-variables='([^']*)'", tpl.read_text())
+    v = {d["id"]: d.get("default") for d in json.loads(m.group(1))} if m else {}
+    v.update(g.get("vars", {}))
+    names = {"title": f"Title: {v.get('text', '')} {v.get('accent_text', '')}", "name": f"Name card: {v.get('name', '')}",
+             "bubble": f"Comment bubble: {v.get('tag', '')} {v.get('word', '')}", "chip": f"CTA chip: {v.get('label', '')} {v.get('word', '')}",
+             "steps": f"Steps: {v.get('step1', '')} → {v.get('step2', '')} → {v.get('step3', '')}", "videocard": "Video card"}
+    g_label = g.get("label") or names.get(g["card"], f"{g['card'].title()}: {g['id']}")
+    LABELS[f"el-{gid}"] = g_label
     z, layer = (1, "behind") if g.get("layer", "front") == "behind" else (4, "front")
     vals = g.get("vars", {})
     vv = f" data-variable-values='{html.escape(json.dumps(vals), quote=True)}'" if vals else ""
-    hosts[layer].append(f'      <div id="el-{gid}" class="scene" data-composition-id="{gid}" data-composition-src="compositions/{gid}.html" '
+    hosts[layer].append(f'      <div id="el-{gid}" class="scene" data-label="{lab(g_label)}" data-composition-id="{gid}" data-composition-src="compositions/{gid}.html" '
                         f'data-start="{r3(start)}" data-duration="{r3(dur)}" data-track-index="{1 if layer == "behind" else 4}" '
                         f'data-track-kind="graphics" data-width="{W}" data-height="{H}"{vv} style="position:absolute;inset:0;z-index:{z}"></div>')
     STATE["hosts"][g["id"]] = {"data-start": r3(start), "data-duration": r3(dur), "vars": vals}
@@ -522,7 +619,7 @@ for g in E.get("graphics", []):
 for n, x in enumerate(E.get("broll", [])):
     c = CLIPS[x["clip"]]
     src = place(c["src"], f"{x['clip']}{Path(c['src']).suffix.lower()}")
-    hosts["broll"].append(f'      <video id="broll-{n + 1}" class="clip" src="{src}" muted playsinline data-start="{r3(at(x["at"]))}" '
+    hosts["broll"].append(f'      <video id="broll-{n + 1}" class="clip" data-label="{lab(x.get("label") or "B-roll: " + clip_label(x["clip"]))}" src="{src}" muted playsinline data-start="{r3(at(x["at"]))}" '
                           f'data-duration="{x.get("dur", 2)}" data-media-start="{x.get("from", 0)}" data-track-index="3" data-volume="0" '
                           f'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:3"></video>')
 footage = Path(M["footage"])
@@ -539,11 +636,11 @@ if mu:
     for s0, s1 in speech:
         pts += [{"t": r3(max(0, s0 - 0.25)), "v": 1}, {"t": r3(s0), "v": duck}, {"t": r3(s1), "v": duck}, {"t": r3(s1 + 0.3), "v": 1}]
     lane = {"version": 1, "lanes": [{"target": "volume", "points": pts}]}
-    hosts["audio"].append(f'      <audio id="music" src="{src}" data-start="0" data-duration="{TOTAL}" data-track-index="7" '
+    hosts["audio"].append(f'      <audio id="music" data-label="{lab(mu.get("label") or "Music: " + Path(mu["file"]).stem + " (ducked)")}" src="{src}" data-start="0" data-duration="{TOTAL}" data-track-index="7" '
                           f'data-volume="{mu.get("volume", 0.3)}" data-automation="{html.escape(json.dumps(lane), quote=True)}"></audio>')
 for n, x in enumerate(E.get("sfx", [])):
     src = place(footage / x["file"], f"sfx-{n + 1}" + Path(x["file"]).suffix.lower())
-    hosts["audio"].append(f'      <audio id="sfx-{n + 1}" src="{src}" data-start="{r3(at(x["at"]))}" data-duration="{x.get("dur", 1)}" '
+    hosts["audio"].append(f'      <audio id="sfx-{n + 1}" data-label="{lab(x.get("label") or "SFX: " + Path(x["file"]).stem)}" src="{src}" data-start="{r3(at(x["at"]))}" data-duration="{x.get("dur", 1)}" '
                           f'data-track-index="{8 + n}" data-volume="{x.get("volume", 0.5)}"></audio>')
 
 # ---------------------------------------------------------------- 7. the page and the notes
@@ -604,6 +701,8 @@ overwritten.
 Voice: best mic per take, cut on the same edges as the picture, levelled to {V['lufs']} LUFS
 {'(denoised) ' if V['denoise'] else ''}with an editable effects rack (Remove Rumble, Reduce Mud, Add Clarity, Peak Ceiling).
 """, card=False)
+STATE["labels"] = LABELS
+STATE["fp"] = 2
 save(STATE_F, STATE)
 save(EDIT, E)
 print(f"{len(SECS)} sections, {TOTAL:.2f}s -> {PROJ}")
