@@ -3,9 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npx --yes hyperframes@0.8.156 preview",
-    "check": "npx --yes hyperframes@0.8.156 check",
-    "render": "npx --yes hyperframes@0.8.156 render",
-    "publish": "npx --yes hyperframes@0.8.156 publish"
+    "dev": "npx --yes hyperframes@0.8.200 preview",
+    "check": "npx --yes hyperframes@0.8.200 check",
+    "render": "npx --yes hyperframes@0.8.200 render",
+    "publish": "npx --yes hyperframes@0.8.200 publish"
   }
 }

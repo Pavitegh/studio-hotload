@@ -39,7 +39,7 @@ def keep_chosen_angle_only(mirror):
     decodes one camera per section instead of all of them. The Studio project keeps them all."""
     index = (mirror / "index.html").read_text()
     count = 0
-    for m in re.finditer(r'<div[^>]*\bid="el-(cut-[^"]+)"[^>]*>', index):
+    for m in re.finditer(r'<div[^>]*\bid="(?:el-)?(cut-[^"]+)"[^>]*>', index):     # "el-" before 0.8.200
         cid, tag = m.group(1), m.group(0)
         vals = re.search(r"data-variable-values=(\"([^\"]*)\"|'([^']*)')", tag)
         card = mirror / "compositions" / f"{cid}.html"

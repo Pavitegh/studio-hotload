@@ -19,6 +19,7 @@ from common import COOL, PY, duration, envelope, is_hdr, probe, speech_threshold
 
 STUDIO_HOME = Path(os.environ.get("HYPERFRAMES_STUDIO_HOME", Path.home() / ".hyperframes-studio"))
 APP_HF = Path.home() / "Library/Application Support/HyperFrames/agent-cli/bin/hyperframes"
+HF_VERSION = "0.8.200"          # the CLI these scripts and cards are tested with (studio-template pins it too)
 APP_OWNED = {".hyperframes", ".thumbnails", ".claude", "renders", ".transcode-cache", ".waveform-cache"}
 VIDEO_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts"}
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".aac", ".flac", ".aif", ".aiff", ".caf"}
@@ -26,8 +27,8 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".heic"}
 
 
 def hyperframes():
-    """The CLI Studio itself uses (same engine version as the app), else npx."""
-    return [str(APP_HF)] if APP_HF.exists() else ["npx", "-y", "hyperframes"]
+    """The CLI Studio itself uses (same engine version as the app), else npx at the tested version."""
+    return [str(APP_HF)] if APP_HF.exists() else ["npx", "-y", f"hyperframes@{HF_VERSION}"]
 
 
 def run(cmd, **kw):

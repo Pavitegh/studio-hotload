@@ -34,6 +34,8 @@ next hot-load keeps your changes.
 - macOS on Apple Silicon, HyperFrames Studio app
 - The [talking-head-edit](https://github.com/Pavitegh/talking-head-edit) skill, installed and
   set up (this skill reuses its transcription, cut-out, voice and QA scripts and its venv)
+- HyperFrames CLI 0.8.200 (the one Studio bundles, else `npx hyperframes@0.8.200`) and its
+  current skills: `hyperframes`, `hyperframes-cli`, `hyperframes-registry`, `media-use`
 
 ## Install
 

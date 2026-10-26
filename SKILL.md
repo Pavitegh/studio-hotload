@@ -43,6 +43,23 @@ one job at a time, in the background when long. Say how long each heavy step wil
 checks are talking-head-edit's tested scripts; that skill must be installed (it shares the
 venv). If it is missing, say so and stop.
 
+**HyperFrames rules the syntax (tested with CLI 0.8.200).** This skill drives the order of
+work; the HyperFrames skills are the authority on the HTML: `hyperframes` (the contract in its
+SKILL.md; `references/format.md` for scenes and attributes, `captions.md`, `overlays.md` for
+cards over a talking head, `motion.md` for punch-ins, `types/vertical.md` for 9:16),
+`hyperframes-cli` (`check --json` is the gate; `lint`, `validate` and `inspect` are old
+aliases) and `media-use` (`references/mixing.md` for volume, fades, ducking and the effects
+rack). `hotload.py` already writes what they require, and a hand-made card must too: every card
+is a scene file in `compositions/` with its styles, markup and scripts inside `<template>`, its
+root `<div id="root">` styled as `#root`, and its host id equal to its `data-composition-id` and
+timeline key; media paths are root-relative (`assets/…`); every `<video>` is `muted` (the voice
+is its own `<audio>`); hosts carry `data-track-kind` (`graphics`, `captions`, or `video` for the
+picture cards); every word sits in the 9:16 band y 168-1330 (captions end at y 1300). One
+deliberate exception: a section's Blur setting is a CSS blur on the footage, so it switches live
+in Studio. HyperFrames says to use its media treatment instead, but on 0.8.200 a treated
+`<video>` inside a scene file renders black (tested). To the user, Studio is the HyperFrames
+desktop app; this skill says Studio for short.
+
 ## Paths
 
 ```bash
@@ -69,7 +86,11 @@ voice). The Studio project lives in `~/.hyperframes-studio/<project name>/`.
 ### 0. Setup
 
 `bash ~/.claude/skills/talking-head-edit/scripts/setup.sh` (once). Studio must be installed
-(hyperframes.dev); the render and check use the `hyperframes` it bundles, else `npx hyperframes`.
+(hyperframes.dev); the render and check use the `hyperframes` it bundles, else
+`npx hyperframes@0.8.200`. If setup reports the HyperFrames skills missing, or retired ones
+(`hyperframes-core`, `hyperframes-studio`, `embedded-captions`, …) still installed, follow
+talking-head-edit's step 0: install the four core skills (`hyperframes`, `hyperframes-cli`,
+`hyperframes-registry`, `media-use`) and remove the retired ones, after asking.
 
 ### 1. Ingest the dump
 
@@ -167,9 +188,13 @@ captions `skip` where a name card shows, and hot-load again. Check before tellin
 $PY $S/check.py "<project name>" --at 0.6,5.6,9.6 --out "<footage>/_hotload/snapshots"
 ```
 
-0 errors required. **Look** at the contact sheet: the right angle in each section, the head in
-front of behind-graphics, captions readable and spelled right, nothing over the face. Then tell
-the user to open the project in Studio (close and reopen it if it was already open).
+It runs `hyperframes check --json` on a mirror of the project and prints every error and warning
+with its fix; it exits 1 on an error. 0 errors required; weigh each warning (a `line_unread` on a
+card that leaves too fast is a timing note for edit.json, not a defect). **Look** at the contact
+sheet: the right angle in each section, the head in front of behind-graphics, captions readable
+and spelled right, nothing over the face, no word above y 168 or below y 1330 of the 9:16 frame
+(the platform's own UI covers those). Then tell the user to open the project in Studio (close and
+reopen it if it was already open).
 
 **Getting the project into Studio's list.** Studio lists only projects it created or imported
 (its own recents file), not every folder in `~/.hyperframes-studio`. Two ways, pick one:

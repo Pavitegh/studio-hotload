@@ -55,6 +55,8 @@ proj = Path(E["project"]).expanduser()
 PROJ = proj if proj.is_absolute() else STUDIO_HOME / E["project"]
 STATE_F = WORK / "hotload-state.json"
 STATE = load(STATE_F) if STATE_F.exists() else {"files": {}, "cache": {}}
+for _k in ("labels", "label_history"):         # hosts were "el-<id>" before HyperFrames 0.8.200
+    STATE[_k] = {h[3:] if h.startswith("el-") else h: v for h, v in STATE.get(_k, {}).items()}
 written, kept, skipped, undone = [], [], [], []
 
 
@@ -107,7 +109,9 @@ def scaffold():
 
 
 def host_attrs(index_html, host_id):
-    m = re.search(r'<div[^>]*(?<![\w-])id="' + re.escape(host_id) + r'"[^>]*>', index_html)
+    """A scene host's timing, name and settings. A host's id is its composition id; projects
+    hot-loaded before HyperFrames 0.8.200 still carry the old "el-" prefix until rewritten."""
+    m = re.search(r'<div[^>]*(?<![\w-])id="(?:el-)?' + re.escape(host_id) + r'"[^>]*>', index_html)
     if not m:
         return None
     tag = m.group(0)
@@ -141,25 +145,27 @@ def sync_back():
 
     def renamed(host_id, item, a):
         """A name counts as the user's only if hotload never wrote it (an undo in Studio brings
-        back hotload's own older names; those are not renames)."""
-        if a and a.get("label") and labels.get(host_id) and a["label"] != labels[host_id] \
-                and a["label"] not in ours.get(host_id, []):
+        back hotload's own older names; those are not renames). Compared as written into the
+        HTML: lab() shortens long names, so the stored full name never matches them verbatim."""
+        shown = lambda t: html.unescape(lab(t))
+        if a and a.get("label") and labels.get(host_id) and a["label"] != shown(labels[host_id]) \
+                and a["label"] not in {shown(x) for x in ours.get(host_id, [])}:
             notes.append(f"{item['id']} renamed: {a['label']}")
             item["label"] = a["label"]
 
     for s in E["sections"]:
-        a = host_attrs(text, f"el-cut-{s['id']}")
-        renamed(f"el-cut-{s['id']}", s, a)
+        a = host_attrs(text, f"cut-{slug(s['id'])}")
+        renamed(f"cut-{slug(s['id'])}", s, a)
         if a and a.get("vars"):
             for k in ("angle", "blur"):
                 if k in a["vars"] and a["vars"][k] != s.get(k, None if k == "angle" else False):
                     notes.append(f"{s['id']} {k}: {s.get(k)} -> {a['vars'][k]}")
                     s[k] = a["vars"][k]
     for g in E.get("graphics", []):
-        a = host_attrs(text, f"el-{slug(g['id'])}")
+        a = host_attrs(text, slug(g["id"]))
         if not a:
             continue
-        renamed(f"el-{slug(g['id'])}", g, a)
+        renamed(slug(g["id"]), g, a)
         last = STATE.get("hosts", {}).get(g["id"], {})
         for key, attr in (("at", "data-start"), ("dur", "data-duration")):
             if attr in a and last.get(attr) is not None and abs(a[attr] - last[attr]) > 0.005:
@@ -168,6 +174,24 @@ def sync_back():
         if a.get("vars") and last.get("vars") is not None and a["vars"] != last["vars"]:
             notes.append(f"{g['id']} settings: {a['vars']}")
             g["vars"] = a["vars"]
+    # the voice track's volume and effects rack, as set in Studio
+    m = re.search(r'<audio[^>]*(?<![\w-])id="voice"[^>]*>', text)
+    if m:
+        get = lambda a: re.search(a + r"=(\"([^\"]*)\"|'([^']*)')", m.group(0))
+        V0 = E.setdefault("voice", {})
+        g = get("data-volume")
+        if g and abs(float(g.group(2) or g.group(3)) - float(V0.get("volume", 1))) > 1e-4:
+            notes.append(f"voice volume: {V0.get('volume', 1)} -> {g.group(2) or g.group(3)}")
+            V0["volume"] = float(g.group(2) or g.group(3))
+        g = get("data-fx-chain")
+        if g and STATE.get("voice_fx") is not None:
+            try:
+                chain = json.loads(html.unescape(g.group(2) or g.group(3)))
+            except ValueError:
+                chain = None
+            if chain is not None and chain != STATE["voice_fx"]:
+                notes.append("voice effects rack: kept Studio's")
+                V0["fx_chain"] = chain
     if notes:
         save(EDIT, E)
         print("picked up from Studio:\n  " + "\n  ".join(notes))
@@ -231,6 +255,8 @@ def keep_studio_ids(old, new):
         i, h = re.search(r'(?<![\w-])id="([^"]+)"', tag), re.search(r'data-hf-id="([^"]+)"', tag)
         if i and h:
             stamps[i.group(1)] = h.group(1)
+            if i.group(1).startswith("el-"):          # a host renamed to its composition id
+                stamps.setdefault(i.group(1)[3:], h.group(1))
 
     def stamp(m):
         tag = m.group(0)
@@ -239,6 +265,32 @@ def keep_studio_ids(old, new):
             return tag
         return re.sub(r"^<([a-z][\w-]*)", lambda t: f'<{t.group(1)} data-hf-id="{stamps[i.group(1)]}"', tag)
     return re.sub(r"<[a-z][^>]*>", stamp, new) if stamps else new
+
+
+DESIGN = (1080, 1920)          # the card templates and the caption track are laid out in these pixels
+
+
+def design_fit(text):
+    """On a canvas smaller or larger than DESIGN with the same shape (e.g. 720x1280), draw the
+    scene root's contents on a DESIGN-sized stage scaled to the canvas, so every position, size
+    and animation lands where it does at 1080x1920. Settings (top, size) stay in design pixels."""
+    k = W / DESIGN[0]
+    if (W, H) == DESIGN or abs(H / DESIGN[1] - k) > 1e-3:
+        return text
+    m = re.search(r'<div[^>]*(?<![\w-])id="root"[^>]*>', text)
+    if not m:
+        return text
+    depth = 1
+    for t in re.finditer(r"<div\b|</div>", text[m.end():]):
+        depth += 1 if t.group(0) == "<div" else -1
+        if depth == 0:
+            close = m.end() + t.start()
+            break
+    else:
+        return text
+    stage = (f'<div class="hf-stage" style="position:absolute;left:0;top:0;width:{DESIGN[0]}px;height:{DESIGN[1]}px;'
+             f'transform:scale({k:.6f});transform-origin:0 0">')
+    return text[:m.end()] + stage + text[m.end():close] + "</div>" + text[close:]
 
 
 def write(rel, text, card=True):
@@ -356,7 +408,7 @@ for s in E["sections"]:
             bg_el = f'<img id="{cid}-bg" data-label="{name}" src="{rel}" alt="" />'
         else:
             bg_el = (f'<video id="{cid}-bg" class="clip" data-label="{name}" src="{rel}" muted playsinline data-start="0" '
-                     f'data-duration="{dur}" data-media-start="{bg.get("from", 0)}" data-track-index="1" data-volume="0"></video>')
+                     f'data-duration="{dur}" data-media-start="{bg.get("from", 0)}" data-track-index="1"></video>')
         bg_css = "object-fit: cover;" + (f" filter: blur({bg['blur']}px);" if bg.get("blur") else "")
     opts = [{"value": x["id"], "label": angle_name(g, x)} for x in angles]
     variables = [{"id": "angle", "type": "enum", "label": "Angle", "default": pick, "options": opts},
@@ -367,12 +419,14 @@ for s in E["sections"]:
         vid = f"{cid}-{slug(base['id'])}"
         if x is base:                       # one <video> per real angle; virtual angles reuse it, zoomed
             vids.append(f'          <video id="{vid}" class="clip" data-label="{lab(angle_name(g, x))}" src="{x["src"]}" muted playsinline data-start="0" '
-                        f'data-duration="{dur}" data-media-start="{x["start"]}" data-track-index="0" data-volume="0"></video>')
+                        f'data-duration="{dur}" data-media-start="{x["start"]}" data-track-index="0"></video>')
         tf = f" transform: translate({x['x']}%, {x['y']}%) scale({x['zoom']}); transform-origin: 50% 30%;" if "zoom" in x else ""
         # two ids in the selector so it outranks the hide-all rule
         rules.append(f"        @container style(--angle: {x['id']}) {{ #{cid}-cam #{vid} {{ opacity: 1;{tf} }} }}")
     zooms = "\n".join(f'          tl.to("#{cid}-cam", {{ scale: {z["scale"]}, duration: {z.get("dur", 0.12)}, '
                       f'ease: "{z.get("ease", "power2.out")}" }}, {z["at"]});' for z in s.get("zooms", []))
+    # The Blur setting stays a CSS filter so it switches live in Studio. HyperFrames' own blur
+    # (data-color-grading) renders a <video> inside a scene file black on 0.8.200 (tested).
     write(f"compositions/{cid}.html", f"""<!doctype html>
 <html data-composition-variables='{html.escape(json.dumps(variables), quote=True)}'>
   <head><meta charset="UTF-8" /></head>
@@ -380,15 +434,15 @@ for s in E["sections"]:
     <template>
       <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
       <style>
-        #{cid}-root {{ position: absolute; inset: 0; background: #000; overflow: hidden; }}
+        #root {{ position: absolute; inset: 0; background: #000; overflow: hidden; }}
         #{cid}-cam {{ position: absolute; inset: 0; transform-origin: 50% 32%; }}
         #{cid}-cam video {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; }}
 {chr(10).join(rules)}
         @container style(--blur: true) {{ #{cid}-cam video {{ filter: blur(16px); }} }}
         #{cid}-cam #{cid}-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; opacity: 1; {bg_css} }}
       </style>
-      <div id="{cid}-root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
-        <div id="{cid}-cam">
+      <div id="root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
+        <div id="{cid}-cam" data-layout-allow-overflow>
 {chr(10).join(vids)}
           {bg_el}
         </div>
@@ -411,8 +465,8 @@ for s in E["sections"]:
     pick_label = next(angle_name(g, x, long=False) for x in angles if x["id"] == pick)
     line_label = f"{len(SECS) + 1}. \"{quote}\""
     s_label = s.get("label") or f"{pick_label} · {line_label}"          # camera first
-    LABELS[f"el-{cid}"] = s_label
-    hosts["cut"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab(s_label)}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
+    LABELS[cid] = s_label
+    hosts["cut"].append(f'      <div id="{cid}" class="scene" data-label="{lab(s_label)}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                         f'data-start="{r3(timeline)}" data-duration="{dur}" data-track-index="0" data-track-kind="video" '
                         f'data-width="{W}" data-height="{H}" data-variable-values=\'{html.escape(json.dumps({"angle": pick, "blur": bool(s.get("blur"))}), quote=True)}\' '
                         f'style="position:absolute;inset:0;z-index:0"></div>')
@@ -472,13 +526,13 @@ for s in SECS:
     <template>
       <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
       <style>
-        #{cid}-root {{ position: absolute; inset: 0; overflow: hidden; }}
+        #root {{ position: absolute; inset: 0; overflow: hidden; }}
         #{cid}-cam {{ position: absolute; inset: 0; transform-origin: 50% 32%; }}
         #{cid}-cam video {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }}
       </style>
-      <div id="{cid}-root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
-        <div id="{cid}-cam">
-          <video id="{cid}-v" class="clip" data-label="Speaker cut-out" src="{src}" muted playsinline data-layout-allow-occlusion data-start="0" data-duration="{s['dur']}" data-media-start="0" data-track-index="0" data-volume="0"{tf}></video>
+      <div id="root" data-composition-id="{cid}" data-width="{W}" data-height="{H}">
+        <div id="{cid}-cam" data-layout-allow-overflow>
+          <video id="{cid}-v" class="clip" data-label="Speaker cut-out" src="{src}" muted playsinline data-layout-allow-occlusion data-start="0" data-duration="{s['dur']}" data-media-start="0" data-track-index="0"{tf}></video>
         </div>
       </div>
       <script>
@@ -494,7 +548,7 @@ for s in SECS:
   </body>
 </html>
 """)
-    hosts["cutout"].append(f'      <div id="el-{cid}" class="scene" data-label="{lab("Cut-out · " + s["line_label"])}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
+    hosts["cutout"].append(f'      <div id="{cid}" class="scene" data-label="{lab("Cut-out · " + s["line_label"])}" data-composition-id="{cid}" data-composition-src="compositions/{cid}.html" '
                            f'data-start="{s["out"]}" data-duration="{s["dur"]}" data-track-index="2" data-track-kind="video" '
                            f'data-width="{W}" data-height="{H}" style="position:absolute;inset:0;z-index:2"></div>')
 
@@ -539,16 +593,22 @@ fx = {"version": 1, "nodes": [
     {"type": "peaking", "id": "n2", "label": "Reduce Mud", "params": {"frequency": 250, "gain": -3, "q": 1.2}},
     {"type": "peaking", "id": "n3", "label": "Add Clarity", "params": {"frequency": 3000, "gain": 2.5, "q": 1}},
     {"type": "limiter", "id": "n4", "label": "Peak Ceiling", "params": {"limit": -1.5, "attack": 5, "release": 50, "level_out": 0}}]}
+fx = V.get("fx_chain") or fx                  # a rack changed in Studio (read back by sync_back)
+STATE["voice_fx"] = fx if V["fx"] else None
 fx_attr = f' data-fx-chain="{html.escape(json.dumps(fx), quote=True)}"' if V["fx"] else ""
 vsources = ", ".join(dict.fromkeys(clip_label(GROUPS[s["group"]]["voice"]) for s in SECS))
 vlabel = f"Voice · {vsources} ({'denoised, ' if V['denoise'] else ''}cleaned, {V['lufs']} LUFS)"
-hosts["audio"].append(f'      <audio id="voice" data-label="{lab(vlabel)}" src="{vsrc}" data-start="0" data-duration="{TOTAL}" data-track-index="6" data-volume="1"{fx_attr}></audio>')
+hosts["audio"].append(f'      <audio id="voice" class="clip" data-label="{lab(vlabel)}" src="{vsrc}" data-start="0" data-duration="{TOTAL}" data-track-index="6" data-volume="{V.get("volume", 1)}"{fx_attr}></audio>')
 
 # ---------------------------------------------------------------- 4. captions (one track)
 C = {"on": True, "max_words": 3, "max_chars": 16, "gap": 0.3, "fix": {}, "skip": [], "accent_words": None,
      "style": {}, **E.get("captions", {})}
 if C["on"] and words_out:
-    st = {"size": 92, "color": "#FFFFFF", "accent": "#3DFF8A", "top": 1272, **C["style"]}
+    st = {"size": 92, "color": "#FFFFFF", "accent": "#3DFF8A", **C["style"]}
+    if "bottom" not in st:      # captions are placed by their bottom edge, inside the 9:16 text band
+        # (y 168-1330, hyperframes types/vertical.md); an older "top" meant the first line's top edge
+        st["bottom"] = min(1330, round(st["top"] + st["size"] * 1.02)) if "top" in st else 1300
+    st.pop("top", None)
     skip = [(at(x), at(y)) for x, y in C["skip"]]
     clean = lambda w: re.sub(r"^[^\w']+|[^\w']+$", "", w)
     stop = set("a an and are as at be but by for from had has have he her his i i'm if in into is it its it's just me "
@@ -587,44 +647,46 @@ if C["on"] and words_out:
     cvars = [{"id": "size", "type": "number", "label": "Size", "default": st["size"], "min": 40, "max": 160, "unit": "px"},
              {"id": "color", "type": "color", "label": "Colour", "default": st["color"]},
              {"id": "accent", "type": "color", "label": "Key word colour", "default": st["accent"]},
-             {"id": "top", "type": "number", "label": "Height from top", "default": st["top"], "min": 200, "max": 1800, "unit": "px"}]
-    write("compositions/captions.html", f"""<!doctype html>
+             {"id": "bottom", "type": "number", "label": "Bottom edge from top", "default": st["bottom"], "min": 400, "max": 1330, "unit": "px"}]
+    # every caption group is written into the HTML with a stable id (Studio's caption editor and
+    # caption-overrides.json address them by id); the script only times them
+    groups_html = "\n".join(
+        f'          <div id="{g["id"]}" class="caption-group">' + "".join(
+            f'<span id="{w["id"]}" class="caption-word{" k" if w["highlight"] else ""}">'
+            f'{html.escape(w["text"] + (" " if k < len(g["words"]) - 1 else ""), quote=False)}</span>'
+            for k, w in enumerate(g["words"])) + "</div>" for g in data)
+    cues = json.dumps([[g["id"], g["start"], g["end"]] for g in data])
+    write("compositions/captions.html", design_fit(f"""<!doctype html>
 <html data-composition-variables='{html.escape(json.dumps(cvars), quote=True)}'>
   <head><meta charset="UTF-8" /></head>
   <body>
     <template id="captions-template">
       <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&display=block" rel="stylesheet" />
       <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
-      <div data-composition-id="captions" data-width="{W}" data-height="{H}" data-duration="{TOTAL}" id="captions-root">
-        <div id="cap"></div>
-      </div>
       <style>
-        #captions-root {{ position: absolute; inset: 0; pointer-events: none; }}
-        #cap {{ position: absolute; left: 0; right: 0; top: calc(var(--top, {st['top']}) * 1px); display: flex; justify-content: center; }}
-        .caption-group {{ position: absolute; max-width: 960px; text-align: center; opacity: 0;
+        #root {{ position: absolute; inset: 0; pointer-events: none; }}
+        #cap {{ position: absolute; inset: 0; }}
+        .caption-group {{ position: absolute; left: 90px; right: 90px; bottom: calc(100% - var(--bottom, {st['bottom']}) * 1px);
+                         text-align: center; opacity: 0; transform-origin: 50% 100%;
                          font-family: Montserrat, sans-serif; font-weight: 900; font-size: calc(var(--size, {st['size']}) * 1px);
-                         line-height: 1.02; color: var(--color, {st['color']}); letter-spacing: -1px;
-                         -webkit-text-stroke: 3px rgba(0,0,0,.55); paint-order: stroke fill;
-                         text-shadow: 0 6px 18px rgba(0,0,0,.7), 0 0 4px rgba(0,0,0,.8); }}
+                         line-height: 1.02; color: var(--color, {st['color']}); letter-spacing: -1px; }}
+        .caption-word {{ -webkit-text-stroke: 3px rgba(0,0,0,.55); paint-order: stroke fill;
+                        text-shadow: 0 6px 18px rgba(0,0,0,.7), 0 0 4px rgba(0,0,0,.8); }}
         .caption-word.k {{ color: var(--accent, {st['accent']}); }}
       </style>
+      <div id="root" data-composition-id="captions" data-width="{W}" data-height="{H}" data-duration="{TOTAL}">
+        <div id="cap">
+{groups_html}
+        </div>
+      </div>
       <script>
         (function () {{
-          var GROUPS = {json.dumps(data, ensure_ascii=False)};
-          var cap = document.getElementById("cap");
+          var T = {cues};
           var tl = gsap.timeline({{ paused: true }});
-          GROUPS.forEach(function (g) {{
-            var el = document.createElement("div");
-            el.className = "caption-group"; el.id = g.id;
-            g.words.forEach(function (w, i) {{
-              var s = document.createElement("span");
-              s.className = "caption-word" + (w.highlight ? " k" : ""); s.id = w.id;
-              s.textContent = w.text + (i < g.words.length - 1 ? " " : "");
-              el.appendChild(s);
-            }});
-            cap.appendChild(el);
-            tl.fromTo(el, {{ scale: 0.85, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.12, ease: "back.out(2)" }}, g.start);
-            tl.set(el, {{ opacity: 0, visibility: "hidden" }}, g.end);
+          T.forEach(function (c) {{
+            var el = document.getElementById(c[0]);
+            tl.fromTo(el, {{ scale: 0.85, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.12, ease: "back.out(2)" }}, c[1]);
+            tl.set(el, {{ opacity: 0, visibility: "hidden" }}, c[2]);
           }});
           tl.to({{}}, {{ duration: {TOTAL} }}, 0);
           window.__timelines = window.__timelines || {{}};
@@ -634,10 +696,10 @@ if C["on"] and words_out:
     </template>
   </body>
 </html>
-""")
+"""))
     if not (PROJ / "caption-overrides.json").exists():
         (PROJ / "caption-overrides.json").write_text("[]\n")
-    hosts["captions"].append(f'      <div id="el-captions" class="scene" data-label="Captions ({len(data)})" data-composition-id="captions" data-composition-src="compositions/captions.html" '
+    hosts["captions"].append(f'      <div id="captions" class="scene" data-label="Captions ({len(data)})" data-composition-id="captions" data-composition-src="compositions/captions.html" '
                              f'data-start="0" data-duration="{TOTAL}" data-track-index="5" data-track-kind="captions" '
                              f'data-width="{W}" data-height="{H}" style="position:absolute;inset:0;z-index:5"></div>')
 
@@ -648,6 +710,10 @@ DEFAULT_TIMES = {"title": {"ACCENT_AT": ("frac", 0.8), "OUT": ("end", 0.45)}, "n
                  "bubble": {"IN": ("s", 0.2), "POP": ("frac", 0.6), "OUT": ("end", 0.35)}, "chip": {"IN": ("s", 0.1)},
                  "steps": {"BADGE": ("frac", 0.5), "OUT": ("end", 0.45)}, "videocard": {"PULSE": ("frac", 0.5), "OUT": ("end", 0.4)}}
 STATE.setdefault("hosts", {})
+gids = [slug(g["id"]) for g in E.get("graphics", [])]
+for gid in gids:                 # a card's host id is its composition id, unique on the page
+    if gids.count(gid) > 1 or gid in ("root", "main", "captions", "voice", "music") or re.match(r"(cut|cutout|broll|sfx)-", gid):
+        sys.exit(f"graphic id {gid!r} is already used (by another graphic, a section, the captions or a sound): rename it in edit.json")
 for g in E.get("graphics", []):
     tpl = SKILL / "cards" / f"{g['card']}.html"
     if not tpl.exists():
@@ -667,7 +733,7 @@ for g in E.get("graphics", []):
             local = v
         text = text.replace(f"__{k}__", f"{max(0, min(dur, local)):.3f}")
     text = re.sub(r"<!--.*?-->\n?", "", text, flags=re.S)
-    write(f"compositions/{gid}.html", text)
+    write(f"compositions/{gid}.html", design_fit(text))
     m = re.search(r"data-composition-variables='([^']*)'", tpl.read_text())
     v = {d["id"]: d.get("default") for d in json.loads(m.group(1))} if m else {}
     v.update(g.get("vars", {}))
@@ -675,11 +741,11 @@ for g in E.get("graphics", []):
              "bubble": f"Comment bubble: {v.get('tag', '')} {v.get('word', '')}", "chip": f"CTA chip: {v.get('label', '')} {v.get('word', '')}",
              "steps": f"Steps: {v.get('step1', '')} → {v.get('step2', '')} → {v.get('step3', '')}", "videocard": "Video card"}
     g_label = g.get("label") or names.get(g["card"], f"{g['card'].title()}: {g['id']}")
-    LABELS[f"el-{gid}"] = g_label
+    LABELS[gid] = g_label
     z, layer = (1, "behind") if g.get("layer", "front") == "behind" else (4, "front")
     vals = g.get("vars", {})
     vv = f" data-variable-values='{html.escape(json.dumps(vals), quote=True)}'" if vals else ""
-    hosts[layer].append(f'      <div id="el-{gid}" class="scene" data-label="{lab(g_label)}" data-composition-id="{gid}" data-composition-src="compositions/{gid}.html" '
+    hosts[layer].append(f'      <div id="{gid}" class="scene" data-label="{lab(g_label)}" data-composition-id="{gid}" data-composition-src="compositions/{gid}.html" '
                         f'data-start="{r3(start)}" data-duration="{r3(dur)}" data-track-index="{1 if layer == "behind" else 4}" '
                         f'data-track-kind="graphics" data-width="{W}" data-height="{H}"{vv} style="position:absolute;inset:0;z-index:{z}"></div>')
     STATE["hosts"][g["id"]] = {"data-start": r3(start), "data-duration": r3(dur), "vars": vals}
@@ -689,7 +755,7 @@ for n, x in enumerate(E.get("broll", [])):
     c = CLIPS[x["clip"]]
     src = place(c["src"], f"{x['clip']}{Path(c['src']).suffix.lower()}")
     hosts["broll"].append(f'      <video id="broll-{n + 1}" class="clip" data-label="{lab(x.get("label") or "B-roll: " + clip_label(x["clip"]))}" src="{src}" muted playsinline data-start="{r3(at(x["at"]))}" '
-                          f'data-duration="{x.get("dur", 2)}" data-media-start="{x.get("from", 0)}" data-track-index="3" data-volume="0" '
+                          f'data-duration="{x.get("dur", 2)}" data-media-start="{x.get("from", 0)}" data-track-index="3" '
                           f'style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:3"></video>')
 footage = Path(M["footage"])
 mu = E.get("music")
@@ -705,11 +771,11 @@ if mu:
     for s0, s1 in speech:
         pts += [{"t": r3(max(0, s0 - 0.25)), "v": 1}, {"t": r3(s0), "v": duck}, {"t": r3(s1), "v": duck}, {"t": r3(s1 + 0.3), "v": 1}]
     lane = {"version": 1, "lanes": [{"target": "volume", "points": pts}]}
-    hosts["audio"].append(f'      <audio id="music" data-label="{lab(mu.get("label") or "Music: " + Path(mu["file"]).stem + " (ducked)")}" src="{src}" data-start="0" data-duration="{TOTAL}" data-track-index="7" '
+    hosts["audio"].append(f'      <audio id="music" class="clip" data-label="{lab(mu.get("label") or "Music: " + Path(mu["file"]).stem + " (ducked)")}" src="{src}" data-start="0" data-duration="{TOTAL}" data-track-index="7" '
                           f'data-volume="{mu.get("volume", 0.3)}" data-automation="{html.escape(json.dumps(lane), quote=True)}"></audio>')
 for n, x in enumerate(E.get("sfx", [])):
     src = place(footage / x["file"], f"sfx-{n + 1}" + Path(x["file"]).suffix.lower())
-    hosts["audio"].append(f'      <audio id="sfx-{n + 1}" data-label="{lab(x.get("label") or "SFX: " + Path(x["file"]).stem)}" src="{src}" data-start="{r3(at(x["at"]))}" data-duration="{x.get("dur", 1)}" '
+    hosts["audio"].append(f'      <audio id="sfx-{n + 1}" class="clip" data-label="{lab(x.get("label") or "SFX: " + Path(x["file"]).stem)}" src="{src}" data-start="{r3(at(x["at"]))}" data-duration="{x.get("dur", 1)}" '
                           f'data-track-index="{8 + n}" data-volume="{x.get("volume", 0.5)}"></audio>')
 
 # ---------------------------------------------------------------- 7. the page and the notes

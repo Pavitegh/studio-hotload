@@ -8,23 +8,23 @@
       <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@700;800;900&display=block" rel="stylesheet" />
       <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
       <style>
-        #__ID__-root { position: absolute; inset: 0; font-family: Montserrat, sans-serif; }
-        #__ID__-root .headline { position: absolute; left: 0; right: 0; top: 268px; display: flex; justify-content: center; }
-        #__ID__-root .hl-in { font-weight: 900; font-size: calc(var(--size, 124) * 1px); line-height: 1; color: #fff;
+        #root { position: absolute; inset: 0; font-family: Montserrat, sans-serif; }
+        #root .headline { position: absolute; left: 0; right: 0; top: 268px; display: flex; justify-content: center; }
+        #root .hl-in { font-weight: 900; font-size: calc(var(--size, 124) * 1px); line-height: 1; color: #fff;
                  letter-spacing: -3px; white-space: nowrap; text-shadow: 0 8px 30px rgba(0,0,0,.35); }
-        #__ID__-root .hl-ai { display: inline-block; position: relative; }
-        #__ID__-root .hl-ai-on { position: absolute; left: 0; top: 0; color: var(--accent, #3DFF8A); opacity: 0; }
+        #root .hl-ai { display: inline-block; position: relative; }
+        #root .hl-ai-on { position: absolute; left: 0; top: 0; color: var(--accent, #3DFF8A); opacity: 0; }
       </style>
-      <div id="__ID__-root" data-composition-id="__ID__" data-width="__W__" data-height="__H__">
-        <div class="headline"><div class="hl-in" data-layout-allow-occlusion><span data-var-text="text" data-layout-allow-occlusion>EDIT WITH</span> <span class="hl-ai" id="__ID__-ai"><span data-var-text="accent_text" data-layout-allow-occlusion data-layout-allow-overlap>AI</span><span class="hl-ai-on" id="__ID__-on" data-var-text="accent_text" data-layout-allow-occlusion data-layout-allow-overlap>AI</span></span></div></div>
+      <div id="root" data-composition-id="__ID__" data-width="__W__" data-height="__H__">
+        <div class="headline"><div class="hl-in" id="__ID__-hl" data-layout-allow-occlusion><span data-var-text="text" data-layout-allow-occlusion>EDIT WITH</span> <span class="hl-ai" id="__ID__-ai"><span data-var-text="accent_text" data-layout-allow-occlusion data-layout-allow-overlap>AI</span><span class="hl-ai-on" id="__ID__-on" data-var-text="accent_text" data-layout-allow-occlusion data-layout-allow-overlap>AI</span></span></div></div>
       </div>
       <script>
         (function () {
-          var r = "#__ID__-root", tl = gsap.timeline({ paused: true });
-          tl.fromTo(r + " .hl-in", { y: 430 }, { y: 0, duration: 0.75, ease: "power3.out" }, 0);
+          var tl = gsap.timeline({ paused: true });
+          tl.fromTo("#__ID__-hl", { y: 430 }, { y: 0, duration: 0.75, ease: "power3.out" }, 0);
           tl.fromTo("#__ID__-on", { opacity: 0 }, { opacity: 1, duration: 0.12 }, __ACCENT_AT__);   // colour comes from CSS, so Studio edits apply
           tl.fromTo("#__ID__-ai", { scale: 1 }, { scale: 1.18, duration: 0.14, yoyo: true, repeat: 1, ease: "power2.out" }, __ACCENT_AT__);
-          tl.to(r + " .hl-in", { y: -60, opacity: 0, duration: 0.22, ease: "power2.in" }, __OUT__);
+          tl.to("#__ID__-hl", { y: -60, opacity: 0, duration: 0.22, ease: "power2.in" }, __OUT__);
           window.__timelines = window.__timelines || {};
           window.__timelines["__ID__"] = tl;
         })();

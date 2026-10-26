@@ -37,7 +37,11 @@ file is plain JSON (no comments).
               "fix": {"Simranji": "Simranjeet"},          // misheard words -> confirmed spelling
               "skip": [["w2", "w7.e"]],                    // no captions here (name card shows)
               "accent_words": null,                        // null = auto key word; or ["AI", "workflow"]
-              "style": {"size": 92, "color": "#FFFFFF", "accent": "#3DFF8A", "top": 1272}},
+              "style": {"size": 92, "color": "#FFFFFF", "accent": "#3DFF8A", "bottom": 1300}},
+                                                          // bottom = y of the captions' bottom edge in
+                                                          // 1080x1920 px, at most 1330 (the 9:16 text
+                                                          // band); a 2-line caption grows upwards. An
+                                                          // older "top" is converted to "bottom"
 
  "graphics": [                                  // template cards from cards/
   {"id": "title", "card": "title", "layer": "behind", "at": 0, "until": "w19",
@@ -56,28 +60,42 @@ file is plain JSON (no comments).
 | Card | Settings | Times (card-local, override in "times") |
 |---|---|---|
 | `title` | text, accent_text, accent, size | ACCENT_AT (default 80% in), OUT (0.45 s before end) |
-| `name` | name, accent, top | OUT (0.3 s before end) |
+| `name` | name, accent, top (200-1180) | OUT (0.3 s before end) |
 | `bubble` | tag, word, accent | IN (0.2 s), POP (60%), OUT (0.35 s before end) |
-| `chip` | label, word, accent, top | IN (0.1 s) |
+| `chip` | label, word, accent, top (200-1200) | IN (0.1 s) |
 | `steps` | step1, step2, step3, badge, accent | BADGE (50%), OUT (0.45 s before end) |
 | `videocard` | accent | PULSE (50%), OUT (0.4 s before end) |
 | section `cut-*` | angle (every synced angle + virtual ones), blur | zooms from edit.json |
+| `captions` | size, color, accent, bottom (400-1330) | from the words |
+
+Positions are in 1080x1920 pixels at any canvas of that shape (a 720x1280 project draws the same
+layout scaled). The `top`/`bottom` ranges keep every card inside the 9:16 text band (y 168-1330).
 
 Cameras are numbered per take in file order and named everywhere as `Camera 2 · B-cam` (a crop-in
 angle: `Camera 1 close-up · A-cam`): in the section names, the angle rows inside each section and
 the Angle dropdown. Name a virtual angle with `"label"`; give any card its own name with `"label"`.
-| `captions` | size, color, accent, top | from the words |
 
 `layer`: `behind` = between the background and the cut-out (needs `cutout` on that section to
 read as behind the head), `front` = above the speaker. A `times` value that is a word anchor
-(`w22`) is converted to card-local time for you.
+(`w22`) is converted to card-local time for you. A graphic's `id` becomes its host and
+composition id, so it must be unique and not `captions`, `voice`, `music` or start with `cut-`,
+`cutout-`, `broll-` or `sfx-` (hotload stops and says so).
 
 ## Adding a card template
 
-Copy one in `cards/`. Rules: everything inside `<template>`; ids prefixed `__ID__-`; root
-`<div id="__ID__-root" data-composition-id="__ID__" data-width="__W__" data-height="__H__">`;
-settings declared on `<html data-composition-variables=...>` and used through `data-var-text`
-or `var(--name)` in CSS (so Studio edits apply live); colours never animated by GSAP (stack two
-copies and fade instead); timing placeholders `__NAME__` filled from "times"; text that sits
-behind the speaker carries `data-layout-allow-occlusion`. Add its defaults to `DEFAULT_TIMES`
-in `hotload.py`, then run `check.py`.
+Copy one in `cards/`. Rules (the `hyperframes` skill's contract and `references/format.md`):
+- Everything (styles, markup, scripts) inside `<template>`. The root is
+  `<div id="root" data-composition-id="__ID__" data-width="__W__" data-height="__H__">`, styled as
+  `#root` (HyperFrames scopes each scene's CSS to its host, so `#root .x` stays inside the card).
+- Every other id is prefixed `__ID__-`, and the script targets those ids, never `#root`: ids must
+  be unique on the assembled page, and two cards from one template share their class names.
+- One paused GSAP timeline registered as `window.__timelines["__ID__"]`; `fromTo`, not `from`;
+  colours never animated (stack two copies and fade instead).
+- Settings declared on `<html data-composition-variables=...>` and used through `data-var-text`
+  or `var(--name)` in CSS, so Studio edits apply live; timing placeholders `__NAME__` filled
+  from "times".
+- Text at least 28 px, and inside y 168-1330 at rest (bound a `top` setting so it cannot leave
+  the band); text that sits behind the speaker carries `data-layout-allow-occlusion`.
+- Media paths root-relative (`assets/…`), every `<video>` `muted`.
+
+Add its defaults to `DEFAULT_TIMES` in `hotload.py`, then run `check.py`.
